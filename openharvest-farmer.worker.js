@@ -737,6 +737,159 @@ function addSignature(receipt,signature){
   signatures.push(signature);return {...receipt,signatures};
 }
 
+// ---- src/llm-panel.js, exports stripped for single-file bundle ----
+// BYOK panel injected into the locked Deal Room v6 page at serve time.
+// The visitor key stays in sessionStorage and goes only to the endpoint the
+// visitor chose. It is never sent to the OpenHarvest Worker. Money decisions
+// stay with the deterministic guardrail already in the Deal Room.
+function llmPanelScript(buyerOrigin, courierOrigin) {
+  const cfg = JSON.stringify({ buyer: buyerOrigin || "", courier: courierOrigin || "" });
+  return `<script>
+(function () {
+  var CFG = ${cfg};
+  var PRESET = { endpoint: "https://api.tokenrouter.com/v1", model: "deepseek/deepseek-v4.1-flash-1214-free" };
+  var FLOOR = 270, QTY = 120;
+  function usd(c) { return "$" + (c / 100).toFixed(2); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  async function gather() {
+    var names = { a: "Buyer A", b: "Buyer B", c: "Buyer C" };
+    var fallback = { a: [320, 55], b: [300, 20], c: [290, 15] };
+    var rows = [];
+    for (var k of ["a", "b", "c"]) {
+      var gross = fallback[k][0], transport = fallback[k][1], live = false;
+      try {
+        var o = await (await fetch(CFG.buyer + "/api/offer/" + k)).json();
+        var q = await (await fetch(CFG.courier + "/api/quote/" + k)).json();
+        if (o && o.offer) { gross = o.offer.gross_cents_per_kg; live = true; }
+        if (q && q.quote) transport = q.quote.transport_cents_per_kg;
+      } catch (e) {}
+      rows.push({ name: names[k], gross: gross, transport: transport, net: gross - transport, live: live });
+    }
+    rows.sort(function (x, y) { return y.net - x.net; });
+    return rows;
+  }
+  function deterministic(rows) {
+    var best = rows.filter(function (r) { return r.net >= FLOOR; })[0];
+    var lines = rows.map(function (r) {
+      return r.name + ": " + usd(r.gross) + " quoted minus " + usd(r.transport) + " transport = " + usd(r.net) + " net" +
+        (r.net < FLOOR ? ", REJECTED below Maria's " + usd(FLOOR) + " floor." : ", passes the floor.");
+    });
+    if (best) lines.push(best.name + " is the best net offer. Maria keeps " + usd(best.net * QTY) + " for " + QTY + " kg.");
+    var a = rows.filter(function (r) { return r.name === "Buyer A"; })[0];
+    if (a && a.net < FLOOR) lines.push("Counter suggestion: Buyer A must quote at least " + usd(FLOOR + a.transport) + " per kg to pass the floor. Even at $3.30 the net is $2.75, still below Buyer B at $2.80, so the guardrail keeps Buyer B first.");
+    lines.push("Fixed rules decide the money, not the model. Simulation only.");
+    return lines.join(" ");
+  }
+  function promptFor(rows) {
+    return "You are Maria Lopez's farmer agent in a simulation. Mandate: 120 kg grade A red chili in Oaxaca, minimum net price $2.70 per kg after transport. " +
+      "Ranked offers from the public buyer and courier origins: " + rows.map(function (r) {
+        return r.name + " gross " + usd(r.gross) + ", transport " + usd(r.transport) + ", net " + usd(r.net);
+      }).join("; ") + ". Explain in at most 120 words why the highest quote can still be wrong, name the best net offer, and suggest one counteroffer for Buyer A. " +
+      "Do not change any number. The deterministic guardrail, not you, decides the money.";
+  }
+  function mount() {
+    if (document.getElementById("oh-byok")) return true;
+    var h1 = document.querySelector("h1");
+    if (!h1 || !h1.parentElement) return false;
+    var box = document.createElement("section");
+    box.id = "oh-byok";
+    box.setAttribute("aria-label", "Bring your own LLM");
+    box.style.cssText = "background:#103628;border:1px solid #2C5747;border-radius:16px;padding:16px 20px;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;max-width:100%";
+    box.innerHTML =
+      '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">' +
+      '<b style="font-size:19px">Agent brain: bring your own LLM</b>' +
+      '<span style="font-size:13px;border:1px solid #FA8072;border-radius:99px;padding:3px 10px">Simulation</span></div>' +
+      '<span style="color:#A9C9BA;font-size:15px">Your key stays in this browser tab (sessionStorage) and is sent only to the endpoint you choose, never to OpenHarvest. Without a key, the deterministic demo explains the same numbers. Fixed rules decide the money, not the model.</span>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:10px">' +
+      '<label style="flex:1 1 170px">Preset<select id="oh-preset" style="display:block;width:100%;min-height:44px;margin-top:4px;border-radius:10px;border:1px solid #2C5747;background:#08261C;color:#EFF8F1;padding:0 10px;box-sizing:border-box">' +
+      '<option value="tokenrouter">TokenRouter free DeepSeek</option><option value="custom">Custom OpenAI-compatible</option></select></label>' +
+      '<label style="flex:2 1 240px">Endpoint<input id="oh-endpoint" style="display:block;width:100%;min-height:44px;margin-top:4px;border-radius:10px;border:1px solid #2C5747;background:#08261C;color:#EFF8F1;padding:0 10px;box-sizing:border-box"></label>' +
+      '<label style="flex:2 1 240px">Model<input id="oh-model" style="display:block;width:100%;min-height:44px;margin-top:4px;border-radius:10px;border:1px solid #2C5747;background:#08261C;color:#EFF8F1;padding:0 10px;box-sizing:border-box"></label>' +
+      '<label style="flex:2 1 240px">Your API key<input id="oh-key" type="password" autocomplete="off" placeholder="Stored only in this tab" style="display:block;width:100%;min-height:44px;margin-top:4px;border-radius:10px;border:1px solid #2C5747;background:#08261C;color:#EFF8F1;padding:0 10px;box-sizing:border-box"></label></div>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:10px">' +
+      '<button id="oh-explain" type="button">Explain with my LLM</button>' +
+      '<button id="oh-demo" type="button" style="background:transparent;color:#EFF8F1">Use limited demo LLM</button>' +
+      '<button id="oh-clear" type="button" style="background:transparent;color:#EFF8F1;border:1px solid #2C5747">Clear key</button></div>' +
+      '<div id="oh-out" role="status" style="color:#C4DDD0;white-space:pre-wrap;overflow-wrap:anywhere">Deterministic demo ready. Collect offers below, then ask for an explanation.</div>';
+    h1.parentElement.insertBefore(box, h1.nextSibling);
+    var preset = box.querySelector("#oh-preset"), endpoint = box.querySelector("#oh-endpoint"),
+      model = box.querySelector("#oh-model"), key = box.querySelector("#oh-key"), out = box.querySelector("#oh-out");
+    endpoint.value = sessionStorage.getItem("oh_byok_endpoint") || PRESET.endpoint;
+    model.value = sessionStorage.getItem("oh_byok_model") || PRESET.model;
+    key.value = sessionStorage.getItem("oh_byok_key") || "";
+    preset.value = sessionStorage.getItem("oh_byok_preset") || "tokenrouter";
+    function save() {
+      sessionStorage.setItem("oh_byok_preset", preset.value);
+      sessionStorage.setItem("oh_byok_endpoint", endpoint.value.trim());
+      sessionStorage.setItem("oh_byok_model", model.value.trim());
+      if (key.value) sessionStorage.setItem("oh_byok_key", key.value);
+    }
+    preset.addEventListener("change", function () {
+      if (preset.value === "tokenrouter") { endpoint.value = PRESET.endpoint; model.value = PRESET.model; }
+      save();
+    });
+    [endpoint, model, key].forEach(function (el) { el.addEventListener("change", save); });
+    box.querySelector("#oh-clear").addEventListener("click", function () {
+      key.value = ""; sessionStorage.removeItem("oh_byok_key");
+      out.textContent = "Key cleared from this tab. Deterministic demo still works.";
+    });
+    box.querySelector("#oh-explain").addEventListener("click", async function () {
+      save();
+      out.textContent = "Reading the ranked offers from the public origins...";
+      var rows = await gather();
+      if (!key.value.trim()) {
+        out.innerHTML = "<b>Deterministic demo (no LLM key).</b> " + esc(deterministic(rows));
+        return;
+      }
+      var base = endpoint.value.trim().replace(/\\/$/, "");
+      if (!/^https:\\/\\//.test(base) && !/^http:\\/\\/(localhost|127\\.0\\.0\\.1)/.test(base)) {
+        out.textContent = "Endpoint must be https. Your key was not sent anywhere.";
+        return;
+      }
+      var url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
+      out.textContent = "Asking your LLM at " + base + " ...";
+      try {
+        var res = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", "authorization": "Bearer " + key.value.trim() },
+          body: JSON.stringify({ model: model.value.trim(), max_tokens: 220, temperature: 0.2,
+            messages: [{ role: "user", content: promptFor(rows) }] })
+        });
+        var data = await res.json().catch(function () { return null; });
+        var text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (!res.ok || !text) throw new Error("HTTP " + res.status);
+        out.innerHTML = "<b>Your LLM explains, guardrail decides.</b> " + esc(text) +
+          "<br><span style=\\"color:#A9C9BA\\">Guardrail check: " + esc(deterministic(rows)) + "</span>";
+      } catch (e) {
+        out.innerHTML = "<b>Your LLM could not be reached (" + esc(e.message) + "). Deterministic demo:</b> " + esc(deterministic(rows));
+      }
+    });
+    box.querySelector("#oh-demo").addEventListener("click", async function () {
+      out.textContent = "Asking the limited demo LLM...";
+      var rows = await gather();
+      try {
+        var res = await fetch("/api/demo_llm", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ task: "explain_ranked" }) });
+        var data = await res.json().catch(function () { return null; });
+        if (data && data.ok && data.text) {
+          out.innerHTML = "<b>Limited demo LLM explains, guardrail decides.</b> " + esc(data.text) +
+            "<br><span style=\\"color:#A9C9BA\\">Guardrail check: " + esc(deterministic(rows)) + "</span>";
+        } else {
+          out.innerHTML = "<b>Demo LLM " + esc((data && data.reason) || "unavailable") + ". Deterministic demo:</b> " + esc(deterministic(rows));
+        }
+      } catch (e) {
+        out.innerHTML = "<b>Demo LLM unreachable. Deterministic demo:</b> " + esc(deterministic(rows));
+      }
+    });
+    return true;
+  }
+  var tries = 0;
+  var timer = setInterval(function () { if (mount() || ++tries > 120) clearInterval(timer); }, 250);
+  mount();
+})();
+</script>`;
+}
+
 // ---- src/worker.js, imports stripped and default export wrapped below ----
 // OpenHarvest Cloudflare Workers handler. One codebase, ROLE selects farmer, buyer, courier.
 // State lives in D1 (binding DB). Buyer and courier generate their own ES256 signing
@@ -744,6 +897,7 @@ function addSignature(receipt,signature){
 // No manual Worker secret is needed and no private key ever leaves D1 except into
 // the signing call inside the same Worker. Public JWK is served for verification.
 // Simulation data only: Maria Lopez figures are illustrative, no real transaction takes place.
+
 
 
 
@@ -876,6 +1030,77 @@ async function verifyReceiptFromSigner(request, env) {
     order_id: receipt.order_id || null, signer_origin: signerOrigin, kid: receipt.kid || null,
     simulation: true });
 }
+
+// Limited demo LLM: only active with a separate DEMO_LLM_API_KEY Worker secret,
+// never the main Orca key. Fixed server prompt, no free prompt from the public,
+// small max_tokens, D1 rate limit per hashed IP and global per day, kill switch
+// DEMO_LLM_DISABLED=1. Without the secret it honestly reports disabled and the
+// Deal Room falls back to the deterministic demo.
+async function demoLlm(request, env) {
+  const body = await bodyJson(request).catch(() => null);
+  if (!body || body.task !== "explain_ranked" || body.prompt || body.messages)
+    return json(request, env, 400, { ok: false, enabled: false, reason: "Only the fixed explain_ranked task is accepted, no free prompt", simulation: true }, true);
+  if (String(env.DEMO_LLM_DISABLED || "") === "1")
+    return json(request, env, 200, { ok: false, enabled: false, reason: "disabled by kill switch", simulation: true }, true);
+  if (!env.DEMO_LLM_API_KEY)
+    return json(request, env, 200, { ok: false, enabled: false, reason: "disabled, no separate demo key installed", simulation: true }, true);
+  const day = now().slice(0, 10);
+  const ip = request.headers.get("CF-Connecting-IP") || (request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+  const ipHash = await sha256Hex(ip + "|" + day + "|" + (env.DEMO_LLM_SALT || "openharvest-demo"));
+  const perIp = Math.max(1, Number(env.DEMO_LLM_PER_IP_PER_DAY || 5));
+  const globalMax = Math.max(1, Number(env.DEMO_LLM_GLOBAL_PER_DAY || 50));
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS demo_llm_usage (bucket_key TEXT PRIMARY KEY, day TEXT NOT NULL, count INTEGER NOT NULL)"
+  ).run();
+  const bump = async (bucket) => {
+    await env.DB.prepare(
+      "INSERT INTO demo_llm_usage (bucket_key,day,count) VALUES (?,?,1) ON CONFLICT(bucket_key) DO UPDATE SET count=count+1"
+    ).bind(bucket, day).run();
+    const row = await env.DB.prepare("SELECT count FROM demo_llm_usage WHERE bucket_key=?").bind(bucket).first();
+    return row ? Number(row.count) : 1;
+  };
+  const ipCount = await bump("ip:" + day + ":" + ipHash);
+  if (ipCount > perIp)
+    return json(request, env, 429, { ok: false, enabled: true, reason: "demo rate limit for today reached", simulation: true }, true);
+  const globalCount = await bump("global:" + day);
+  if (globalCount > globalMax)
+    return json(request, env, 429, { ok: false, enabled: true, reason: "demo daily budget reached", simulation: true }, true);
+  const rows = [];
+  for (const k of ["a", "b", "c"]) {
+    const offer = await offerFor(env, k);
+    rows.push({ name: offer.name, gross: offer.gross_cents_per_kg, transport: offer.transport_cents_per_kg,
+      net: offer.gross_cents_per_kg - offer.transport_cents_per_kg });
+  }
+  rows.sort((x, y) => y.net - x.net);
+  const usd = (c) => "$" + (c / 100).toFixed(2);
+  const prompt = "You are Maria Lopez's farmer agent in a simulation. Mandate: 120 kg grade A red chili in Oaxaca, minimum net price $2.70 per kg after transport. " +
+    "Ranked offers: " + rows.map(r => r.name + " gross " + usd(r.gross) + ", transport " + usd(r.transport) + ", net " + usd(r.net)).join("; ") +
+    ". Explain in at most 120 words why the highest quote can still be wrong, name the best net offer, and suggest one counteroffer for Buyer A. " +
+    "Do not change any number. The deterministic guardrail, not you, decides the money.";
+  const base = String(env.DEMO_LLM_ENDPOINT || "https://api.tokenrouter.com/v1").replace(/\/$/, "");
+  const url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "authorization": "Bearer " + env.DEMO_LLM_API_KEY },
+      body: JSON.stringify({
+        model: env.DEMO_LLM_MODEL || "deepseek/deepseek-v4.1-flash-1214-free",
+        max_tokens: 220, temperature: 0.2,
+        messages: [{ role: "user", content: prompt }],
+      }),
+    });
+  } catch (e) {
+    return json(request, env, 502, { ok: false, enabled: true, reason: "demo LLM unreachable", simulation: true }, true);
+  }
+  const data = await res.json().catch(() => null);
+  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!res.ok || !text)
+    return json(request, env, 502, { ok: false, enabled: true, reason: "demo LLM returned HTTP " + res.status, simulation: true }, true);
+  return json(request, env, 200, { ok: true, enabled: true, text: String(text).slice(0, 2000),
+    model: env.DEMO_LLM_MODEL || "deepseek/deepseek-v4.1-flash-1214-free", simulation: true }, true);
+}
+
 async function idemLookup(env, scope, key, payloadHash) {
   const row = await env.DB.prepare("SELECT payload_hash,response_json FROM idempotency_keys WHERE key=? AND scope=?").bind(key, scope).first();
   if (!row) return null;
@@ -1049,6 +1274,8 @@ const __OH_WORKER__ = {
         if (url.pathname === "/api/health") return json(request, env, 200, {
           ok: true, origin: env.FARMER_ORIGIN || url.origin, role: "farmer", lots: [LOT.lot_id], simulation: true,
           buyer_origin: env.BUYER_ORIGIN || null, courier_origin: env.COURIER_ORIGIN || null });
+        if (url.pathname === "/api/demo_llm" && request.method === "POST")
+          return await demoLlm(request, env);
         if (url.pathname === "/api/verify_receipt" && request.method === "POST")
           return await verifyReceiptFromSigner(request, env);
         if (url.pathname === "/api/config") return json(request, env, 200, {
@@ -1066,6 +1293,8 @@ const __OH_WORKER__ = {
         text = text.split("Local origins, simulation.").join("Public origins, simulation.")
           .split("openharvest-v6-main.html").join("/")
           .split(".tl{position:relative").join("body{overflow-x:hidden}*{overflow-wrap:anywhere}.tl{position:relative");
+        const panel = llmPanelScript(env.BUYER_ORIGIN, env.COURIER_ORIGIN);
+        text = text.includes("</body>") ? text.replace("</body>", panel + "</body>") : text + panel;
         return new Response(text, { status: assetRes.status, headers: assetRes.headers });
       }
       if (url.pathname === "/agent-manifest.json" && assetRes.ok) {
@@ -1094,6 +1323,13 @@ export default {
       ...__OH_EMBEDDED_ENV__,
       DB: env.DB,
       ALLOWED_WRITE_ORIGINS: env.ALLOWED_WRITE_ORIGINS,
+      DEMO_LLM_API_KEY: env.DEMO_LLM_API_KEY,
+      DEMO_LLM_DISABLED: env.DEMO_LLM_DISABLED,
+      DEMO_LLM_ENDPOINT: env.DEMO_LLM_ENDPOINT,
+      DEMO_LLM_MODEL: env.DEMO_LLM_MODEL,
+      DEMO_LLM_PER_IP_PER_DAY: env.DEMO_LLM_PER_IP_PER_DAY,
+      DEMO_LLM_GLOBAL_PER_DAY: env.DEMO_LLM_GLOBAL_PER_DAY,
+      DEMO_LLM_SALT: env.DEMO_LLM_SALT,
       ASSETS: env.ASSETS || __OH_inlineAssets(),
     };
     return __OH_WORKER__.fetch(request, mergedEnv, ctx);
