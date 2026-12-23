@@ -1,0 +1,9 @@
+name = "openharvest-farmer"
+main = "openharvest-farmer.worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "openharvest"
+database_id = "9f39de1f-2886-499b-b4f2-7ea999fdb891"
