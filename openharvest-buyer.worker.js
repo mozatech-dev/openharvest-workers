@@ -673,26 +673,46 @@ async function publicKeyResponse(request, env, role) {
     headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" },
   });
 }
-// Farmer verification: fetch the public key from the signer origin named in the
-// receipt, but only from the configured buyer or courier origin (SSRF guard).
+// Farmer verification: read only the signer public JWK from the shared D1
+// signing_keys table. Fetch between workers.dev Workers on the same account
+// can return 404, so the public endpoint is only a fallback when D1 has no
+// row for the signer. The farmer never selects or publishes private key data.
 async function verifyReceiptFromSigner(request, env) {
   const body = await bodyJson(request);
   const receipt = body.receipt || body;
   const signature = Array.isArray(receipt.signatures) ? receipt.signatures[0] : null;
-  const signerOrigin = receipt.type === "openharvest.commitment" ? env.BUYER_ORIGIN
-    : receipt.type === "openharvest.booking" ? env.COURIER_ORIGIN : null;
+  const signerRole = receipt.type === "openharvest.commitment" ? "buyer"
+    : receipt.type === "openharvest.booking" ? "courier" : null;
+  const signerOrigin = signerRole === "buyer" ? env.BUYER_ORIGIN
+    : signerRole === "courier" ? env.COURIER_ORIGIN : null;
   if (!signerOrigin || !signature)
     return json(request, env, 200, { ok: false, status: "UNVERIFIED", reason: "Unknown receipt type or missing signature", simulation: true });
   if (receipt.origin !== signerOrigin || signature.origin !== signerOrigin)
     return json(request, env, 200, { ok: false, status: "UNVERIFIED", reason: "Receipt origin does not match signer origin", simulation: true });
-  let publicJwk;
+  let publicJwk = null;
   try {
-    const res = await fetch(signerOrigin + "/keys/public.jwk.json");
-    if (!res.ok) throw new Error("HTTP " + res.status);
-    publicJwk = await res.json();
-  } catch (e) {
-    return json(request, env, 200, { ok: false, status: "UNKNOWN", reason: "Signer public key unreachable: " + String(e && e.message || e), simulation: true });
+    const row = await env.DB.prepare(
+      "SELECT kid,public_jwk_json FROM signing_keys WHERE role=?"
+    ).bind(signerRole).first();
+    if (row && row.public_jwk_json) {
+      publicJwk = JSON.parse(row.public_jwk_json);
+      if (row.kid) publicJwk.kid = row.kid;
+    }
+  } catch {
+    publicJwk = null;
   }
+  if (!publicJwk) {
+    try {
+      const res = await fetch(signerOrigin + "/keys/public.jwk.json");
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      publicJwk = await res.json();
+    } catch (e) {
+      return json(request, env, 200, { ok: false, status: "UNKNOWN", reason: "Signer public key unreachable: " + String(e && e.message || e), simulation: true });
+    }
+  }
+  if (!publicJwk || typeof publicJwk !== "object")
+    return json(request, env, 200, { ok: false, status: "UNKNOWN", reason: "Signer public key unavailable", simulation: true });
+  delete publicJwk.d;
   if (publicJwk.kid && receipt.kid && publicJwk.kid !== receipt.kid)
     return json(request, env, 200, { ok: false, status: "UNVERIFIED", reason: "kid mismatch", simulation: true });
   const verified = await verifyReceiptSignature(publicJwk, receipt, signature);
