@@ -1,16 +1,16 @@
 // OpenHarvest farmer Worker, single-file bundle for Cloudflare Quick Edit.
 // Paste this whole file into the openharvest-farmer Worker editor, then Deploy.
 // Required binding: D1 database binding named DB.
-// Required secret: none required for farmer.
-// Embedded non-secret config: ROLE, public origins, PUBLIC_JWK, and inline JSON assets.
+// No secret to set: buyer and courier create their ES256 signing key inside the
+// Worker and keep the private JWK only in D1 signing_keys. Farmer does not sign.
+// Embedded non-secret config: ROLE, public origins, and inline JSON assets.
 // Simulation only: Maria Lopez figures are illustrative, no real transaction takes place.
 
 const __OH_EMBEDDED_ENV__ = {
   "ROLE": "farmer",
   "FARMER_ORIGIN": "https://openharvest-farmer.awgpro020345.workers.dev",
   "BUYER_ORIGIN": "https://openharvest-buyer.awgpro020345.workers.dev",
-  "COURIER_ORIGIN": "https://openharvest-courier.awgpro020345.workers.dev",
-  "PUBLIC_JWK": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"OxPb_6b-TVRVES7nwinxDqCz_9u1nKxZe7qQVxZmVxk\",\"y\":\"9FcyXS0FEEnaBLiSVQOFQf-kfIdeLGYddLtpbw336PI\"}"
+  "COURIER_ORIGIN": "https://openharvest-courier.awgpro020345.workers.dev"
 };
 
 const __OH_INLINE_ASSETS__ = {
@@ -731,7 +731,10 @@ function addSignature(receipt,signature){
 
 // ---- src/worker.js, imports stripped and default export wrapped below ----
 // OpenHarvest Cloudflare Workers handler. One codebase, ROLE selects farmer, buyer, courier.
-// State lives in D1 (binding DB). Private signing keys arrive as Worker secrets, never in repo.
+// State lives in D1 (binding DB). Buyer and courier generate their own ES256 signing
+// key on first use and keep the private JWK only in the D1 signing_keys table.
+// No manual Worker secret is needed and no private key ever leaves D1 except into
+// the signing call inside the same Worker. Public JWK is served for verification.
 // Simulation data only: Maria Lopez figures are illustrative, no real transaction takes place.
 
 
@@ -785,10 +788,65 @@ async function offerFor(env, key) {
     quantity_kg: LOT.quantity_kg, countered: Boolean(counter), simulation: true,
   };
 }
-function privateJwk(env, role) {
-  const raw = role === "buyer" ? env.BUYER_PRIVATE_JWK : env.COURIER_PRIVATE_JWK;
-  if (!raw) throw new Error(role + " private key secret is not set");
-  return typeof raw === "string" ? JSON.parse(raw) : raw;
+const SIGNING_KID = { buyer: "buyer-key-1", courier: "courier-key-1" };
+// Self-provisioned signing key: created inside the Worker on first need, private
+// JWK stored only in D1 signing_keys, public JWK published for verification.
+// INSERT OR IGNORE plus re-read makes concurrent first requests converge on one key.
+async function ensureSigningKey(env, role) {
+  if (!SIGNING_KID[role]) throw new Error(role + " does not sign receipts");
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS signing_keys (role TEXT PRIMARY KEY, kid TEXT NOT NULL, private_jwk_json TEXT NOT NULL, public_jwk_json TEXT NOT NULL, created_at TEXT NOT NULL)"
+  ).run();
+  const read = () => env.DB.prepare(
+    "SELECT kid,private_jwk_json,public_jwk_json FROM signing_keys WHERE role=?"
+  ).bind(role).first();
+  let row = await read();
+  if (!row) {
+    const generated = await generateOriginKey();
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO signing_keys (role,kid,private_jwk_json,public_jwk_json,created_at) VALUES (?,?,?,?,?)"
+    ).bind(role, SIGNING_KID[role], JSON.stringify(generated.private_jwk),
+      JSON.stringify(generated.public_jwk), now()).run();
+    row = await read();
+  }
+  if (!row) throw new Error("Signing key provisioning failed for " + role);
+  return { kid: row.kid, privateJwk: JSON.parse(row.private_jwk_json), publicJwk: JSON.parse(row.public_jwk_json) };
+}
+async function publicKeyResponse(request, env, role) {
+  if (!SIGNING_KID[role])
+    return json(request, env, 404, { ok: false, reason: "Farmer does not sign receipts", simulation: true });
+  const key = await ensureSigningKey(env, role);
+  return new Response(JSON.stringify({ ...key.publicJwk, kid: key.kid, alg: "ES256", use: "sig" }, null, 2), {
+    headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" },
+  });
+}
+// Farmer verification: fetch the public key from the signer origin named in the
+// receipt, but only from the configured buyer or courier origin (SSRF guard).
+async function verifyReceiptFromSigner(request, env) {
+  const body = await bodyJson(request);
+  const receipt = body.receipt || body;
+  const signature = Array.isArray(receipt.signatures) ? receipt.signatures[0] : null;
+  const signerOrigin = receipt.type === "openharvest.commitment" ? env.BUYER_ORIGIN
+    : receipt.type === "openharvest.booking" ? env.COURIER_ORIGIN : null;
+  if (!signerOrigin || !signature)
+    return json(request, env, 200, { ok: false, status: "UNVERIFIED", reason: "Unknown receipt type or missing signature", simulation: true });
+  if (receipt.origin !== signerOrigin || signature.origin !== signerOrigin)
+    return json(request, env, 200, { ok: false, status: "UNVERIFIED", reason: "Receipt origin does not match signer origin", simulation: true });
+  let publicJwk;
+  try {
+    const res = await fetch(signerOrigin + "/keys/public.jwk.json");
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    publicJwk = await res.json();
+  } catch (e) {
+    return json(request, env, 200, { ok: false, status: "UNKNOWN", reason: "Signer public key unreachable: " + String(e && e.message || e), simulation: true });
+  }
+  if (publicJwk.kid && receipt.kid && publicJwk.kid !== receipt.kid)
+    return json(request, env, 200, { ok: false, status: "UNVERIFIED", reason: "kid mismatch", simulation: true });
+  const verified = await verifyReceiptSignature(publicJwk, receipt, signature);
+  return json(request, env, 200, {
+    ok: verified, status: verified ? "VERIFIED" : "UNVERIFIED",
+    order_id: receipt.order_id || null, signer_origin: signerOrigin, kid: receipt.kid || null,
+    simulation: true });
 }
 async function idemLookup(env, scope, key, payloadHash) {
   const row = await env.DB.prepare("SELECT payload_hash,response_json FROM idempotency_keys WHERE key=? AND scope=?").bind(key, scope).first();
@@ -850,7 +908,7 @@ async function buyerApi(request, env, url) {
     const clash = await env.DB.prepare("SELECT order_id FROM commitments WHERE order_id=?").bind(body.order_id).first();
     if (clash) return json(request, env, 409, { ok: false, reason: "Order already committed with a different idempotency key" }, true);
     const receiptBase = {
-      type: "openharvest.commitment", origin: env.BUYER_ORIGIN || new URL(request.url).origin, kid: "buyer-key-1",
+      type: "openharvest.commitment", origin: env.BUYER_ORIGIN || new URL(request.url).origin, kid: SIGNING_KID.buyer,
       order_id: body.order_id, offer_id: body.offer_id, buyer_id: body.buyer_id, seller_id: body.seller_id,
       lot_id: body.lot_id, quantity_kg: Number(body.quantity_kg),
       gross_cents_per_kg: Number(body.gross_cents_per_kg), transport_cents_per_kg: Number(body.transport_cents_per_kg),
@@ -858,7 +916,7 @@ async function buyerApi(request, env, url) {
       terms: body.terms, created_at: body.created_at, expires_at: body.expires_at, nonce: body.nonce,
       prev_receipt_hash: body.prev_receipt_hash || null, simulation: true,
     };
-    const receipt = addSignature(receiptBase, await signReceipt(privateJwk(env, "buyer"), receiptBase));
+    const receipt = addSignature(receiptBase, await signReceipt((await ensureSigningKey(env, "buyer")).privateJwk, receiptBase));
     try {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO commitments (order_id,buyer_id,kg,net_cents_per_kg,net_total_cents,receipt_json,created_at) VALUES (?,?,?,?,?,?,?)")
@@ -909,7 +967,7 @@ async function courierApi(request, env, url) {
     const clash = await env.DB.prepare("SELECT order_id FROM bookings WHERE order_id=?").bind(body.order_id).first();
     if (clash) return json(request, env, 409, { ok: false, reason: "Pickup already booked with a different idempotency key" }, true);
     const receiptBase = {
-      type: "openharvest.booking", origin: env.COURIER_ORIGIN || new URL(request.url).origin, kid: "courier-key-1",
+      type: "openharvest.booking", origin: env.COURIER_ORIGIN || new URL(request.url).origin, kid: SIGNING_KID.courier,
       order_id: body.order_id, buyer_id: body.buyer_id, seller_id: body.seller_id, courier_id: "kurir-lokal",
       lot_id: body.lot_id, quantity_kg: Number(body.quantity_kg),
       transport_cents_per_kg: Number(body.transport_cents_per_kg),
@@ -917,7 +975,7 @@ async function courierApi(request, env, url) {
       pickup_window: body.pickup_window, created_at: body.created_at, expires_at: body.expires_at,
       nonce: body.nonce, prev_receipt_hash: body.prev_receipt_hash || null, simulation: true,
     };
-    const receipt = addSignature(receiptBase, await signReceipt(privateJwk(env, "courier"), receiptBase));
+    const receipt = addSignature(receiptBase, await signReceipt((await ensureSigningKey(env, "courier")).privateJwk, receiptBase));
     try {
       await env.DB.batch([
         env.DB.prepare("INSERT INTO bookings (order_id,courier_id,transport_total_cents,receipt_json,created_at) VALUES (?,?,?,?,?)")
@@ -954,10 +1012,8 @@ const __OH_WORKER__ = {
         const write = true;
         return new Response(null, { status: 204, headers: { ...corsHeaders(request, env, write), "Cache-Control": "no-store" } });
       }
-      if (url.pathname === "/keys/public.jwk.json" && env.PUBLIC_JWK) {
-        return new Response(typeof env.PUBLIC_JWK === "string" ? env.PUBLIC_JWK : JSON.stringify(env.PUBLIC_JWK), {
-          headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" },
-        });
+      if (url.pathname === "/keys/public.jwk.json") {
+        return await publicKeyResponse(request, env, role);
       }
       if (url.pathname.startsWith("/api/")) {
         if (role === "buyer") return await buyerApi(request, env, url);
@@ -965,6 +1021,8 @@ const __OH_WORKER__ = {
         if (url.pathname === "/api/health") return json(request, env, 200, {
           ok: true, origin: env.FARMER_ORIGIN || url.origin, role: "farmer", lots: [LOT.lot_id], simulation: true,
           buyer_origin: env.BUYER_ORIGIN || null, courier_origin: env.COURIER_ORIGIN || null });
+        if (url.pathname === "/api/verify_receipt" && request.method === "POST")
+          return await verifyReceiptFromSigner(request, env);
         if (url.pathname === "/api/config") return json(request, env, 200, {
           ok: true, simulation: true, label: "Simulation",
           farmer_origin: env.FARMER_ORIGIN || url.origin, buyer_origin: env.BUYER_ORIGIN || null, courier_origin: env.COURIER_ORIGIN || null });
@@ -1004,8 +1062,6 @@ export default {
     const mergedEnv = {
       ...__OH_EMBEDDED_ENV__,
       DB: env.DB,
-      BUYER_PRIVATE_JWK: env.BUYER_PRIVATE_JWK,
-      COURIER_PRIVATE_JWK: env.COURIER_PRIVATE_JWK,
       ALLOWED_WRITE_ORIGINS: env.ALLOWED_WRITE_ORIGINS,
       ASSETS: env.ASSETS || __OH_inlineAssets(),
     };
