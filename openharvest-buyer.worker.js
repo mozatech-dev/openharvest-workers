@@ -36,9 +36,14 @@ const __OH_INLINE_ASSETS__ = {
       }
     ],
     "llm_router": {
-      "base_url": "https://api.otari.ai/api/v1",
-      "mock": false,
-      "byok_router": "https://api.otari.ai/api/v1"
+      "mode": "byok_browser",
+      "mock": true,
+      "base_url": "",
+      "byok_router": "https://api.tokenrouter.com/v1",
+      "publisher_funded": false,
+      "demo_without_key": "deterministic",
+      "demo_llm": "disabled_without_separate_secret",
+      "note": "Bring your own LLM key in the browser. The key is sent only to the visitor chosen OpenAI-compatible endpoint, never to OpenHarvest Workers. Without a key the explanation is a deterministic demo. The limited server demo LLM stays disabled unless a separate demo secret is installed."
     },
     "allowed_peers": [],
     "peer_policy": {

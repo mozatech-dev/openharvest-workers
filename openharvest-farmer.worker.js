@@ -37,9 +37,14 @@ const __OH_INLINE_ASSETS__ = {
       }
     ],
     "llm_router": {
-      "base_url": "https://api.otari.ai/api/v1",
-      "mock": false,
-      "byok_router": "https://api.otari.ai/api/v1"
+      "mode": "byok_browser",
+      "mock": true,
+      "base_url": "",
+      "byok_router": "https://api.tokenrouter.com/v1",
+      "publisher_funded": false,
+      "demo_without_key": "deterministic",
+      "demo_llm": "disabled_without_separate_secret",
+      "note": "Bring your own LLM key in the browser. The key is sent only to the visitor chosen OpenAI-compatible endpoint, never to OpenHarvest Workers. Without a key the explanation is a deterministic demo. The limited server demo LLM stays disabled unless a separate demo secret is installed."
     },
     "allowed_peers": [
       "https://openharvest-buyer.awgpro020345.workers.dev",
@@ -134,8 +139,8 @@ const __OH_INLINE_ASSETS__ = {
       "version": 1
     },
     "link_labels": {
-      "http://localhost:8081/buyer_desk": "Buyer Desk (A, B, C)",
-      "http://127.0.0.1:8083/courier_desk": "Courier Desk"
+      "https://openharvest-buyer.awgpro020345.workers.dev/buyer_desk": "Buyer Desk (A, B, C)",
+      "https://openharvest-courier.awgpro020345.workers.dev/courier_desk": "Courier Desk"
     },
     "commondefs": {
       "replacement_strings": {
@@ -172,8 +177,8 @@ const __OH_INLINE_ASSETS__ = {
           "website_save_preferences",
           "website_cancel_draft",
           "penjaga_kesepakatan",
-          "http://localhost:8081/buyer_desk",
-          "http://127.0.0.1:8083/courier_desk"
+          "https://openharvest-buyer.awgpro020345.workers.dev/buyer_desk",
+          "https://openharvest-courier.awgpro020345.workers.dev/courier_desk"
         ]
       },
       {
@@ -279,8 +284,8 @@ const __OH_INLINE_ASSETS__ = {
       "version": 1
     },
     "link_labels": {
-      "http://localhost:8081/buyer_desk": "Buyer Desk (A, B, C)",
-      "http://127.0.0.1:8083/courier_desk": "Courier Desk"
+      "https://openharvest-buyer.awgpro020345.workers.dev/buyer_desk": "Buyer Desk (A, B, C)",
+      "https://openharvest-courier.awgpro020345.workers.dev/courier_desk": "Courier Desk"
     },
     "commondefs": {
       "replacement_strings": {
@@ -317,8 +322,8 @@ const __OH_INLINE_ASSETS__ = {
           "website_save_preferences",
           "website_cancel_draft",
           "penjaga_kesepakatan",
-          "http://localhost:8081/buyer_desk",
-          "http://127.0.0.1:8083/courier_desk"
+          "https://openharvest-buyer.awgpro020345.workers.dev/buyer_desk",
+          "https://openharvest-courier.awgpro020345.workers.dev/courier_desk"
         ]
       },
       {
