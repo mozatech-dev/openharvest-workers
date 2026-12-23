@@ -707,11 +707,15 @@ function llmPanelScript(buyerOrigin, courierOrigin) {
       var url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
       out.textContent = "Asking your LLM at " + base + " ...";
       try {
+        var payload = { model: model.value.trim(), max_tokens: 220, temperature: 0.2,
+          messages: [{ role: "user", content: promptFor(rows) }] };
+        var isTokenRouter = preset.value === "tokenrouter";
+        try { isTokenRouter = isTokenRouter || new URL(base).hostname === "api.tokenrouter.com"; } catch (e) {}
+        if (isTokenRouter) payload.reasoning_effort = "none";
         var res = await fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json", "authorization": "Bearer " + key.value.trim() },
-          body: JSON.stringify({ model: model.value.trim(), max_tokens: 220, temperature: 0.2,
-            messages: [{ role: "user", content: promptFor(rows) }] })
+          body: JSON.stringify(payload)
         });
         var data = await res.json().catch(function () { return null; });
         var text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
@@ -748,6 +752,151 @@ function llmPanelScript(buyerOrigin, courierOrigin) {
 </script>`;
 }
 
+// ---- src/agent-animation.js, exports stripped for single-file bundle ----
+// Subtle agent motion layer for the locked OpenHarvest v6 landing and Deal Room.
+// Motion only: no shape, color, or layout of the v6 design is changed. The
+// palette reuses v6 colors. Transform and opacity only, so mobile stays cheap.
+// prefers-reduced-motion disables every animation and staged reveal.
+function agentAnimationScript() {
+  return `<style id="oh-anim-style">
+@keyframes ohPulse{0%,100%{transform:scale(1);opacity:.55}50%{transform:scale(1.55);opacity:1}}
+@keyframes ohTrailIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+@keyframes ohStamp{0%{opacity:0;transform:scale(1.7) rotate(-7deg)}60%{opacity:1;transform:scale(.94) rotate(-3deg)}100%{opacity:1;transform:scale(1) rotate(-3deg)}}
+@keyframes ohLift{from{transform:none}to{transform:translateY(-4px)}}
+@keyframes ohSeal{0%{opacity:0;transform:scale(1.35)}55%{opacity:1;transform:scale(.96)}100%{opacity:1;transform:scale(1)}}
+@keyframes ohRing{0%{box-shadow:0 0 0 0 rgba(61,252,154,.45)}100%{box-shadow:0 0 0 16px rgba(61,252,154,0)}}
+@keyframes ohFadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@keyframes ohWord{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes ohShake{0%,100%{transform:none}25%{transform:translateX(-3px)}75%{transform:translateX(3px)}}
+.oh-thinking-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3DFC9A;margin-right:8px;vertical-align:middle;animation:ohPulse 1s ease-in-out infinite}
+.oh-trail-in{animation:ohTrailIn .45s ease both}
+.oh-trail-in b{color:#3DFC9A}
+.oh-stamp{display:inline-block;animation:ohStamp .5s cubic-bezier(.2,1.4,.4,1) both}
+.oh-best-lift{animation:ohLift .55s ease both;box-shadow:0 10px 28px rgba(61,252,154,.16);border-radius:12px}
+.oh-seal{display:inline-block;animation:ohSeal .6s cubic-bezier(.2,1.4,.4,1) both,ohRing .9s ease-out .15s both;border-radius:12px;padding:0 10px}
+.oh-unverified{display:inline-block;animation:ohShake .35s ease both}
+.oh-fade-up{animation:ohFadeUp .6s ease both}
+.oh-word{display:inline-block;animation:ohWord .35s ease both}
+.oh-live-dot::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#3DFC9A;margin-right:10px;animation:ohPulse 1.6s ease-in-out infinite}
+button,a{transition:transform .15s ease}
+button:active,a:active{transform:scale(.98)}
+@media (prefers-reduced-motion: reduce){
+.oh-thinking-dot,.oh-trail-in,.oh-stamp,.oh-best-lift,.oh-seal,.oh-unverified,.oh-fade-up,.oh-word,.oh-live-dot::before{animation:none!important}
+button,a{transition:none!important}
+}
+</style>
+<script id="oh-anim-script">
+(function () {
+  if (window.__ohAnim) return;
+  window.__ohAnim = true;
+  var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var seen = new WeakMap();
+  function mark(el, key) {
+    if (!el || seen.get(el) === key) return false;
+    seen.set(el, key);
+    return true;
+  }
+  function restart(el, cls) {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+  }
+  function scanTrail() {
+    var items = document.querySelectorAll(".tl");
+    items.forEach(function (el, i) {
+      if (mark(el, "trail")) {
+        el.style.animationDelay = Math.min(i, 10) * 70 + "ms";
+        el.classList.add("oh-trail-in");
+      }
+    });
+    document.querySelectorAll("h2").forEach(function (h) {
+      if (/Agent trail/.test(h.textContent || "")) h.classList.add("oh-live-dot");
+    });
+  }
+  function scanStatus() {
+    var els = document.querySelectorAll("span,b,strong,div,p,h2");
+    els.forEach(function (el) {
+      if (el.children.length > 2) return;
+      var t = (el.textContent || "").trim();
+      if (t.length > 60) return;
+      if (/REJECTED|Below minimum/.test(t) && mark(el, "stamp:" + t)) restart(el, "oh-stamp");
+      if (t === "Best net offer" && mark(el, "best:" + t)) {
+        restart(el, "oh-best-lift");
+        var card = el.parentElement;
+        if (card && mark(card, "bestcard")) card.classList.add("oh-best-lift");
+      }
+      if (t === "VERIFIED" && mark(el, "seal:" + t)) restart(el, "oh-seal");
+      if (t === "UNVERIFIED" && mark(el, "unv:" + t)) restart(el, "oh-unverified");
+    });
+  }
+  function revealWords(out) {
+    if (reduced || out.dataset.ohRevealed === out.textContent) return;
+    out.dataset.ohRevealed = out.textContent;
+    var walker = document.createTreeWalker(out, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    var idx = 0;
+    nodes.forEach(function (node) {
+      if (!node.nodeValue.trim() || idx > 140) return;
+      var frag = document.createDocumentFragment();
+      node.nodeValue.split(/(\\s+)/).forEach(function (part) {
+        if (!part) return;
+        if (/^\\s+$/.test(part)) { frag.appendChild(document.createTextNode(part)); return; }
+        var s = document.createElement("span");
+        s.className = "oh-word";
+        s.style.animationDelay = Math.min(idx, 90) * 14 + "ms";
+        s.textContent = part;
+        frag.appendChild(s);
+        idx++;
+      });
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
+  function scanBrain() {
+    var out = document.getElementById("oh-out");
+    if (!out) return;
+    var t = out.textContent || "";
+    var thinking = /Asking your LLM|Asking the limited demo LLM|Reading the ranked offers/.test(t);
+    if (thinking) {
+      if (!out.querySelector(".oh-thinking-dot")) {
+        var dot = document.createElement("span");
+        dot.className = "oh-thinking-dot";
+        dot.setAttribute("aria-hidden", "true");
+        out.insertBefore(dot, out.firstChild);
+      }
+      out.dataset.ohRevealed = "";
+    } else if (/explains, guardrail decides|Deterministic demo/.test(t) && t.length > 60) {
+      revealWords(out);
+    }
+  }
+  function heroIn() {
+    if (reduced) return;
+    document.querySelectorAll("h1").forEach(function (h, i) {
+      if (mark(h, "hero")) { h.style.animationDelay = i * 90 + "ms"; h.classList.add("oh-fade-up"); }
+    });
+  }
+  var queued = false;
+  function scan() {
+    queued = false;
+    scanTrail(); scanStatus(); scanBrain(); heroIn();
+  }
+  function queue() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(scan);
+  }
+  var obs = new MutationObserver(queue);
+  function start() {
+    if (!document.body) return;
+    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    scan();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();
+</script>`;
+}
+
 // ---- src/worker.js, imports stripped and default export wrapped below ----
 // OpenHarvest Cloudflare Workers handler. One codebase, ROLE selects farmer, buyer, courier.
 // State lives in D1 (binding DB). Buyer and courier generate their own ES256 signing
@@ -755,6 +904,7 @@ function llmPanelScript(buyerOrigin, courierOrigin) {
 // No manual Worker secret is needed and no private key ever leaves D1 except into
 // the signing call inside the same Worker. Public JWK is served for verification.
 // Simulation data only: Maria Lopez figures are illustrative, no real transaction takes place.
+
 
 
 
@@ -937,16 +1087,20 @@ async function demoLlm(request, env) {
     "Do not change any number. The deterministic guardrail, not you, decides the money.";
   const base = String(env.DEMO_LLM_ENDPOINT || "https://api.tokenrouter.com/v1").replace(/\/$/, "");
   const url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
+  const payload = {
+    model: env.DEMO_LLM_MODEL || "deepseek/deepseek-v4.1-flash-1214-free",
+    max_tokens: 220, temperature: 0.2,
+    messages: [{ role: "user", content: prompt }],
+  };
+  try {
+    if (new URL(base).hostname === "api.tokenrouter.com") payload.reasoning_effort = "none";
+  } catch (e) {}
   let res;
   try {
     res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json", "authorization": "Bearer " + env.DEMO_LLM_API_KEY },
-      body: JSON.stringify({
-        model: env.DEMO_LLM_MODEL || "deepseek/deepseek-v4.1-flash-1214-free",
-        max_tokens: 220, temperature: 0.2,
-        messages: [{ role: "user", content: prompt }],
-      }),
+      body: JSON.stringify(payload),
     });
   } catch (e) {
     return json(request, env, 502, { ok: false, enabled: true, reason: "demo LLM unreachable", simulation: true }, true);
@@ -1151,8 +1305,14 @@ const __OH_WORKER__ = {
         text = text.split("Local origins, simulation.").join("Public origins, simulation.")
           .split("openharvest-v6-main.html").join("/")
           .split(".tl{position:relative").join("body{overflow-x:hidden}*{overflow-wrap:anywhere}.tl{position:relative");
-        const panel = llmPanelScript(env.BUYER_ORIGIN, env.COURIER_ORIGIN);
+        const panel = llmPanelScript(env.BUYER_ORIGIN, env.COURIER_ORIGIN) + agentAnimationScript();
         text = text.includes("</body>") ? text.replace("</body>", panel + "</body>") : text + panel;
+        return new Response(text, { status: assetRes.status, headers: assetRes.headers });
+      }
+      if (role === "farmer" && (url.pathname === "/" || url.pathname === "/index.html") && assetRes.ok) {
+        let text = await assetRes.text();
+        const anim = agentAnimationScript();
+        text = text.includes("</body>") ? text.replace("</body>", anim + "</body>") : text + anim;
         return new Response(text, { status: assetRes.status, headers: assetRes.headers });
       }
       if (url.pathname === "/agent-manifest.json" && assetRes.ok) {
