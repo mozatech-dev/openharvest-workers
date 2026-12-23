@@ -235,7 +235,9 @@ const __OH_INLINE_ASSETS__ = {
   }
 };
 
-const __OH_ROOT_HTML__ = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<title>OpenHarvest courier</title></head><body>\n<h1>OpenHarvest courier</h1>\n<p><strong>Simulation</strong>. Illustrative Maria Lopez chili market data. No real transaction takes place.</p>\n<p><a href=\"/agent-manifest.json\">agent-manifest.json</a> \n<a href=\"/links.json\">links.json</a> \n<a href=\"/.well-known/nsdeploy.json\">.well-known/nsdeploy.json</a></p>\n</body></html>";
+const __OH_ROOT_HTML__ = "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n<title>OpenHarvest courier</title></head><body>\n<h1>OpenHarvest courier</h1>\n<p><strong>Simulation</strong>. Illustrative Maria Lopez chili market data. No real transaction takes place.</p>\n<p>\n<a href=\"/agent-manifest.json\">agent-manifest.json</a> \n<a href=\"/links.json\">links.json</a> \n<a href=\"/.well-known/nsdeploy.json\">.well-known/nsdeploy.json</a></p>\n</body></html>";
+
+const __OH_DEALROOM_HTML__ = "";
 
 function __OH_inlineAssets() {
   return {
@@ -243,6 +245,12 @@ function __OH_inlineAssets() {
       const url = new URL(request.url);
       if (url.pathname === "/" || url.pathname === "/index.html") {
         return new Response(__OH_ROOT_HTML__, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+        });
+      }
+      if (__OH_DEALROOM_HTML__ && (url.pathname === "/dealroom" || url.pathname === "/dealroom.html")) {
+        return new Response(__OH_DEALROOM_HTML__, {
           status: 200,
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
         });
@@ -908,6 +916,9 @@ const __OH_WORKER__ = {
         let text = await assetRes.text();
         if (env.BUYER_ORIGIN) text = text.split("http://localhost:8081").join(env.BUYER_ORIGIN).split("http:\\u002F\\u002Flocalhost:8081").join(env.BUYER_ORIGIN).split("localhost:8081").join(new URL(env.BUYER_ORIGIN).host);
         if (env.COURIER_ORIGIN) text = text.split("http://127.0.0.1:8083").join(env.COURIER_ORIGIN).split("http:\\u002F\\u002F127.0.0.1:8083").join(env.COURIER_ORIGIN).split("127.0.0.1:8083").join(new URL(env.COURIER_ORIGIN).host);
+        text = text.split("Local origins, simulation.").join("Public origins, simulation.")
+          .split("openharvest-v6-main.html").join("/")
+          .split(".tl{position:relative").join("body{overflow-x:hidden}*{overflow-wrap:anywhere}.tl{position:relative");
         return new Response(text, { status: assetRes.status, headers: assetRes.headers });
       }
       if (url.pathname === "/agent-manifest.json" && assetRes.ok) {
